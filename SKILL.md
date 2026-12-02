@@ -1,0 +1,195 @@
+# windows-desktop-automation
+
+**当前版本：1.1.0**（2026-12-01 18:45, Asia/Shanghai）
+
+这是一份**路由与验收** skill，用来在 Windows 上完成桌面或有头浏览器自动化。它不替代下面四份工具的完整手册；细节、脚本参数和部署步骤请打开对应文档。
+
+| 组件 | 角色 | 来源 |
+|---|---|---|
+| [agent-browser](https://github.com/vercel-labs/agent-browser) | 纯网页自动化（首选最快路径） | vercel-labs，按需安装 |
+| [agent-desktop](https://github.com/vercel-labs/agent-desktop) | 原生窗口；文本写入优先 `set-value` | vercel-labs，按需安装 |
+| [desktop-gui-automation](https://github.com/hodiki/desktop-gui-automation) 2.1.0 | 三层操作：CDP / UIA / 视觉+注入 | 本机 skill 或 GitHub |
+| [windows-mcp-setup](https://github.com/hodiki/windows-mcp-setup) 1.1.0 | **只负责** Windows-MCP 的安装、权限、接线、验证、回滚 | 本机 skill 或 GitHub |
+
+`windows-mcp-setup` **不是**运行时备选方案。桌面已经装好并接通 Windows-MCP 之后，运行时用的是它的 HTTP 工具（窗口清单、快照、缩放等），而不是再走一遍 setup skill。
+
+---
+
+## 1. 硬性规则
+
+1. **同一时刻只允许一个桌面控制器**操作这台电脑。切换前，先停掉或交出上一个（不要并行跑 agent-desktop、Windows-MCP、注入脚本或第二个 CDP 会话）。
+2. **工具或脚本返回成功，不等于界面已经改掉。** `Click` / `Type` / `Shortcut` / headed `type` / `typed N chars` / `clicked` / `pasted` 都只说明事件已发出。必须以截图、控件值或 DOM 值为准。
+3. **`diag_inject.py` 的 `INJECTION_OK` 只证明鼠标光标能被移动**，不能证明键盘 `type` / `paste` 会写进目标。自检通过后仍可能只落下部分字符，或中文完全没进去。
+4. **验收失败后换方法，不要用同一注入手段空转重试。**
+5. **按需安装只补当前任务缺的那一块**，不要一次装齐四套。本地已有的路径优先于从 GitHub 再克隆一份。
+6. **首次特权安装要先告知再执行**：安装或升级 Node、授予辅助功能 / 辅助使用权限、注册计划任务、重启正在使用的个人应用以打开调试端口。不要静默做这些事。
+7. **不要给用户没要求的宿主写 `mcp.json`。** 尤其不要擅自改 `~/.cursor/mcp.json`。未要求接线时，用 `windows-mcp-setup` 里的 `assets/mcp-call.js` 直接调用 `http://127.0.0.1:8000/mcp`（无尾斜杠）。
+8. **不要编辑用户已有文档。** Win11 记事本直接启动常会恢复旧标签；需要试验窗口时，用「文件 → 新建窗口」。
+9. **按窗口标题切换前先核对完整标题。** 模糊匹配到多个窗口时必须拒绝选择，不得点进用户原来的窗口。
+10. **给已经在运行的个人 Electron 或浏览器配置文件加调试端口，必须先得到明确同意并准备好重启。** 默认只用带独立 `--user-data-dir` 的一次性 Chrome / Edge。
+11. 使用 `paste` 后必须恢复剪贴板。环境配置和安装试错不要算进操作耗时。
+
+**控制器交接核验（规则 1 的落地）：** 切换控制器前逐项确认，全部完成才算"已交出"：
+
+1. 关闭 agent-browser 会话（`agent-browser --session <name> close`），不要再留常驻 daemon。
+2. 关闭一次性 CDP 浏览器（启动它的长驻 shell 也要停掉，否则子进程会被重新拉起）。
+3. 停掉注入脚本、后台任务与等待中的 shell。
+4. 用 `list-windows` / 窗口标题确认没有残留的测试窗口；若有用户原有窗口，不要动它。
+5. 再启动下一个控制器，并重新做一次只读探测。
+
+---
+
+## 2. 探测（先本地，再决定是否安装）
+
+在 Windows 上按当前任务需要探测，缺什么再装什么。
+
+**先核对版本。** 本 skill 的路由依赖 `cdp.py fill`、`uia.py value/set-value`、`mcp-call.js` 等具体命令；版本不一致时先警告用户，不要照抄本文命令：
+
+- `agent-browser --version`（本机参考：0.45.0）
+- `agent-desktop version`（CLI envelope 内 `data.version` 为底层版本；本机参考：CLI 2.6 / 底层 1.3.1）
+- `desktop-gui-automation/SKILL.md` frontmatter 的 `version:`（本机参考：2.1.0）
+- `windows-mcp-setup/SKILL.md` 标注的版本（本机参考：1.1.0）
+
+**agent-desktop**
+
+- 命令：`agent-desktop`（常见路径：`%AppData%\npm\agent-desktop.ps1`）
+- 能跑通版本或帮助即视为已安装。还要确认辅助功能权限是否已授予；未授予时先告知用户，再请其在系统设置里打开。
+
+**agent-browser**
+
+- 命令：`agent-browser`。先看当前 PATH，再看 npm 全局路径（`%AppData%\npm\`），以及宿主自带的 Node 目录（常见：`%USERPROFILE%\.workbuddy\binaries\node\versions\*\agent-browser`）。本机参考 0.45.0 即位于 WorkBuddy 自带 Node，不一定在 npm 全局。
+- 只在任务是网页自动化时探测和安装。不要因为 PATH 里暂时没有命令，就直接再装一份。
+
+**desktop-gui-automation**
+
+- 常见 skill 根目录：`%USERPROFILE%\.workbuddy\skills\desktop-gui-automation`
+- 也检查其他已配置的 skills 目录里是否已有同名文件夹（含 `SKILL.md` 与 `scripts/`）
+- 首次使用该目录时运行 `python scripts/setup_env.py`，记下输出的 `PYEXE=`，之后一律用该解释器调用 `scripts/`
+- 需要注入层时，先跑 `diag_inject.py`；它只测鼠标，并且自检后应把光标移回原处
+
+**Windows-MCP（运行时）与 windows-mcp-setup（部署）**
+
+- 运行时探测：`http://127.0.0.1:8000/mcp` 是否可列出工具（不要请求 `/mcp/`，带尾斜杠会 307）
+- 计划任务名一般为 `windows-mcp-server`
+- 部署配方在 `windows-mcp-setup`；常见路径：`%USERPROFILE%\.workbuddy\skills\windows-mcp-setup`
+- 官方文档有三处不准，以 `windows-mcp-setup` 的 SKILL.md 为准：端点是 `/mcp`；工具名是 `PowerShell` / `App` 等约 20 个，没有 `Launch-Tool`；`config.toml` 的 `[tools]` 只有 `exclude`
+
+探测结果记下来：已安装 / 未安装 / 已安装但当前任务不需要。不要因为「以后可能用到」而预装。
+
+---
+
+## 3. 按需安装
+
+只安装当前任务的首选路线（以及你已经决定要准备的第一条回退）所缺的组件。
+
+**agent-desktop / agent-browser（来自 vercel-labs）**
+
+- 需要 Node.js 时，先告知再安装。npm 11 可能跳过生命周期脚本，安装 agent-desktop 时使用：`npm install -g --allow-scripts=agent-desktop agent-desktop`
+- 安装后检查辅助功能权限；headed 操作在无权限或 headless 策略下会被拒绝
+- 仓库：[agent-desktop](https://github.com/vercel-labs/agent-desktop)、[agent-browser](https://github.com/vercel-labs/agent-browser)
+
+**desktop-gui-automation 2.1.0**
+
+```powershell
+git clone https://github.com/hodiki/desktop-gui-automation.git
+# 可放到 %USERPROFILE%\.workbuddy\skills\desktop-gui-automation
+python scripts/setup_env.py
+```
+
+完整用法见该仓库 `SKILL.md`。不要把坐标写死的个人脚本放进这个目录的公开副本。
+
+**windows-mcp-setup 1.1.0**
+
+```powershell
+git clone https://github.com/hodiki/windows-mcp-setup.git
+# 可放到 %USERPROFILE%\.workbuddy\skills\windows-mcp-setup
+```
+
+然后**完整执行** `windows-mcp-setup` 的 SKILL.md（官方安装器装 `uv`、冒烟、注册计划任务、把策略写进 `%USERPROFILE%\.windows-mcp\config.toml`、只给明确要求的宿主接线、做三步验证）。注册计划任务前先告知。
+
+---
+
+## 4. 场景路由
+
+先判断任务类型，再选首选路线。下表中的快慢结论来自 2026-12-01 的对照实验（纯网页 T1–T4 中位数：agent-browser 快于 desktop-gui-automation + Windows-MCP，再快于 agent-desktop；后者的无障碍快照可大到数万字符，不要为简单网页任务先拉全树）。
+
+| 任务 | 首选 | 不要一上来就用 |
+|---|---|---|
+| 纯网页、无真实登录 / 2FA、一次性会话 | **agent-browser** | agent-desktop 全量快照；视觉注入 |
+| 真实登录、2FA、要沿用有头个人资料、Electron、受控（React 等）输入框 | **desktop-gui-automation 的 CDP**：独立 `--user-data-dir` + 调试端口；写入用 `cdp.py fill`（派发 `beforeinput` + `input` + `change`）。`launch --url` 必须在端口就绪后真正打开目标页 | 只调 Windows-MCP 的 `Type`；只相信 headed `type` 的成功返回 |
+| 原生 Win32 文本写入（记事本等支持 ValuePattern 的控件） | **agent-desktop `set-value`**，再读回控件值 | headed `type` 可能报成功而字段仍是空的 |
+| 窗口清单、界面快照、缩放、枚举 | **已部署的 Windows-MCP 工具** | 把 `windows-mcp-setup` 当操作手册再走一遍；用 `Type`/`Click` 当写入手段 |
+| 游戏、自绘、没有可用控件树或 DOM | **desktop-gui-automation 视觉 + `gtool.py`**，且仅当本次任务已得到 `INJECTION_OK` | 跳过自检；把 `INJECTION_OK` 当成键盘可用 |
+
+Electron 的 UIA 树经常不完整，不要只靠 UIA 填 Electron 输入框。能开调试端口时优先 CDP `fill`。
+
+**agent-desktop 在 Windows 的导航边界：** headless 模式下 `focus` 会返回 `POLICY_DENIED`（SetFocus 会抢前台窗口），地址栏 `set-value` + `press return` 不能可靠提交。优先从已经打开的窗口/页面用 a11y 树点击链接进入目标；若必须直接打开指定 URL，可让一次性 CDP 先打开起始页作为**环境准备（不计入操作耗时）**，再由 agent-desktop 接管后续交互。不要反复重试地址栏导航。
+
+**令牌预算：** agent-desktop 的完整 a11y 快照在 Windows Chrome 上可达 4.7 万–13.3 万字符/次，是 agent-browser / CDP 文本路线的数十倍。简单网页任务禁止先拉全树；用 `find` 定向查询，或只在需要标签-控件对应关系时做一次快照。
+
+**记事本试验窗口：新建与关闭（规则 8 的落地）：** Win11 记事本直接启动常会恢复旧标签。不要编辑用户已有文档，也不要用 `close-app --force` 清理单个窗口（会误杀用户标签）。可复用配方：
+
+1. `agent-desktop launch notepad.exe --activate`（若恢复了旧标签，继续第 2 步）。
+2. `find --app notepad --role menuitem --name 文件 --first` → `click` 该 ref。
+3. `find --app notepad --role menuitem --name 新建窗口 --first` → `click`，用 `list-windows` 确认出现新的无标题窗口（标题常见为「无标题 - Notepad」或「无标题 - 记事本」）。
+4. 写入后读回控件值验收；测试结束只关这个窗口：`find --window-id <新窗口id> --role button --name 关闭 --first` → `click`，若弹出保存对话框则 `find --role button --name 不保存 --first` → `click`。
+5. 最后 `list-windows` 确认只剩用户原有窗口。
+
+---
+
+## 5. 串行回退
+
+只在**验收失败**后换下一条，而不是在工具返回成功、界面却没变时用同一方法再打一遍。换路线前，先释放当前控制器。
+
+**纯网页**
+
+1. agent-browser
+2. desktop-gui-automation CDP `fill`（一次性浏览器配置目录）
+3. 不要退回「再 type / paste 一次」。若目标其实是登录后的真实站点或个人资料，改走第 4 节的 CDP / 有头资料路径
+
+**原生文本写入**
+
+1. agent-desktop `set-value`，读回值
+2. `uia.py set-value`（ValuePattern），同样读回；多标题时拒绝选择
+3. 若发现目标其实是网页或 Electron 视图：改走 CDP `fill`
+4. 最后才是注入层，且必须先 `diag_inject.py`。自检通过但 `type`/`paste` 仍未写入，立即停掉注入，不要重试
+
+**Windows-MCP 的 Type / Click / Shortcut 验收失败**
+
+- 不要再对同一目标重复 Type / Click
+- 文本改走 `set-value` 或 CDP `fill`；点击改走 UIA 或已验证的 CDP 元素操作
+
+**注入层验收失败**
+
+- 视为该会话键盘注入不可用，改走 `set-value` 或 CDP
+- 不可把「再跑一次自检」当成修复
+
+没有可用回退、或下一步会碰到第 1 节的特权 / 同意要求时，停下来告知，不要继续盲点。
+
+---
+
+## 6. 验收清单
+
+每次写入或点击之后都要验收，通过才算完成。
+
+- **网页 / Electron：** 读 DOM 值；`cdp.py fill` 应回报 `ok`、`value`，以及 `beforeinput` / `input` / `change` 是否触发。需要时再截图（注意窗口遮挡）。
+- **原生控件：** 读 ValuePattern 或控件文本，并与预期比较；不要只看工具 JSON。
+- **视觉操作：** 操作前后截图对比。鼠标自检成功不能代替这一步。
+- **窗口切换：** 截图或标题确认当前前景窗口就是目标，且不是用户原来的会话。
+
+**验收证据落盘（可选）：** "首次使用"指本对话中首次加载本 skill 且尚无用户关于证据落盘的明确答复。此时询问用户："是否需要将每次验收证据（DOM 值 / 控件值 / 截图路径 + 时间戳）保存到本地文件？" 只有**明确同意**才保存：用户指定了路径就写入该路径；同意但未指定路径时，写入当前工作区的 `.workbuddy/acceptance-evidence/`，文件名 `YYYY-MM-DD_HHMM_<任务>.md`（工作区不可用时先询问，不擅自写个人目录）。用户**未回答、拒绝或回答含糊**时一律**默认不保存**，仅在对话中汇报验收结果。不要因为"以后可能要复盘"就擅自落盘，尤其不要把包含聊天记录、邮件或私人文件名的截图写进共享目录。
+
+失败即进入第 5 节，不把「成功」日志当作完成报告。
+
+---
+
+## 7. 这不是运行时调度器
+
+本 skill 是给执行者看的路由说明：探测、安装、选路、验收、回退。它不会在后台自动「调用」另外四份 skill。执行时按本节打开对应手册并使用其命令与脚本。
+
+---
+
+## 变更记录
+
+- **1.1.0**（2026-12-01 18:45, Asia/Shanghai）：依据本机试跑与 54 轮对照实验补充落地细节：显式版本探测、agent-desktop 在 Windows 的导航边界与令牌预算、控制器交接核验清单、记事本新建窗口/不保存关闭配方；验收证据落盘改为**首次询问、默认不保存**的可选项。详见 `版本更新记录.md`。
+- **1.0.0**（2026-12-01 18:14, Asia/Shanghai）：依据 2026-11-30 / 2026-12-01 对照实验，以及已发布的 [windows-mcp-setup 1.1.0](https://github.com/hodiki/windows-mcp-setup) 与 [desktop-gui-automation 2.1.0](https://github.com/hodiki/desktop-gui-automation) 编写。结构采用「统合路由 + 按需安装 + 串行回退」，不把四份工具正文合并进本文件。
