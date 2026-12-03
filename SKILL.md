@@ -14,7 +14,7 @@ description: 在 Windows 上自动操作桌面、原生应用、Electron 或有�
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop) | 原生窗口；文本写入优先 `set-value` | vercel-labs，按需安装 |
 | [desktop-gui-automation](https://github.com/hodiki/desktop-gui-automation) 2.1.0 | 三层操作：CDP / UIA / 视觉+注入 | 本机 skill 或 GitHub |
 | [windows-mcp-setup](https://github.com/hodiki/windows-mcp-setup) 1.1.0 | **只负责** Windows-MCP 的安装、权限、接线、验证、回滚 | 本机 skill 或 GitHub |
-| elevated-desktop-helper 1.0.0 | 高完整性 / 管理员窗口：由用户启动提权桌面助手，再用 send.ps1 发白名单指令 | 本机 skill；配套仓库发布后补上地址 |
+| [elevated-desktop-helper](https://github.com/hodiki/elevated-desktop-helper) 1.0.0 | 高完整性 / 管理员窗口：由用户启动提权桌面助手，再用 send.ps1 发白名单指令 | 本机 skill 或 GitHub |
 
 `windows-mcp-setup` **不是**运行时备选方案。桌面已经装好并接通 Windows-MCP 之后，运行时用的是它的 HTTP 工具（窗口清单、快照、缩放等），而不是再走一遍 setup skill。
 
@@ -198,6 +198,6 @@ Electron 的 UIA 树经常不完整，不要只靠 UIA 填 Electron 输入框。
 
 ## 变更记录
 
-- **1.2.0**（2026-12-03, Asia/Shanghai）：增加对 `elevated-desktop-helper` 的按需调用说明：操作高完整性或管理员窗口时加载该 skill，不要用普通 UIA 或中完整性发送输入直接驱动这些窗口。本 skill 仍只做路由与验收，不把那份助手的正文合并进来。配套仓库地址将在发布后补上。
+- **1.2.0**（2026-12-03, Asia/Shanghai）：增加对 `elevated-desktop-helper` 的按需调用说明：操作高完整性或管理员窗口时加载该 skill，不要用普通 UIA 或中完整性发送输入直接驱动这些窗口。本 skill 仍只做路由与验收，不把那份助手的正文合并进来。配套仓库见 [elevated-desktop-helper](https://github.com/hodiki/elevated-desktop-helper)。
 - **1.1.0**（2026-12-01 18:45, Asia/Shanghai）：依据本机试跑与 54 轮对照实验补充落地细节：显式版本探测、agent-desktop 在 Windows 的导航边界与令牌预算、控制器交接核验清单、记事本新建窗口/不保存关闭配方；验收证据落盘改为**首次询问、默认不保存**的可选项。详见 `版本更新记录.md`。
 - **1.0.0**（2026-12-01 18:14, Asia/Shanghai）：依据 2026-11-30 / 2026-12-01 对照实验，以及已发布的 [windows-mcp-setup 1.1.0](https://github.com/hodiki/windows-mcp-setup) 与 [desktop-gui-automation 2.1.0](https://github.com/hodiki/desktop-gui-automation) 编写。结构采用「统合路由 + 按需安装 + 串行回退」，不把四份工具正文合并进本文件。
