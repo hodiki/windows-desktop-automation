@@ -1,8 +1,12 @@
+---
+name: windows-desktop-automation
+description: 在 Windows 上自动操作桌面、原生应用、Electron 或有头浏览器时使用：探测并按需安装所需工具，按场景选择路线，验收结果，并串行回退。
+---
 # windows-desktop-automation
 
-**当前版本：1.1.0**（2026-12-01 18:45, Asia/Shanghai）
+**当前版本：1.2.0**（2026-12-03, Asia/Shanghai）
 
-这是一份**路由与验收** skill，用来在 Windows 上完成桌面或有头浏览器自动化。它不替代下面四份工具的完整手册；细节、脚本参数和部署步骤请打开对应文档。
+这是一份**路由与验收** skill，用来在 Windows 上完成桌面或有头浏览器自动化。它不替代下列工具的完整手册；细节、脚本参数和部署步骤请打开对应文档。
 
 | 组件 | 角色 | 来源 |
 |---|---|---|
@@ -10,6 +14,7 @@
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop) | 原生窗口；文本写入优先 `set-value` | vercel-labs，按需安装 |
 | [desktop-gui-automation](https://github.com/hodiki/desktop-gui-automation) 2.1.0 | 三层操作：CDP / UIA / 视觉+注入 | 本机 skill 或 GitHub |
 | [windows-mcp-setup](https://github.com/hodiki/windows-mcp-setup) 1.1.0 | **只负责** Windows-MCP 的安装、权限、接线、验证、回滚 | 本机 skill 或 GitHub |
+| [elevated-desktop-helper](https://github.com/hodiki/elevated-desktop-helper) 1.0.0 | 高完整性 / 管理员窗口：由用户启动提权桌面助手，再用 send.ps1 发白名单指令 | 本机 skill 或 GitHub |
 
 `windows-mcp-setup` **不是**运行时备选方案。桌面已经装好并接通 Windows-MCP 之后，运行时用的是它的 HTTP 工具（窗口清单、快照、缩放等），而不是再走一遍 setup skill。
 
@@ -21,13 +26,14 @@
 2. **工具或脚本返回成功，不等于界面已经改掉。** `Click` / `Type` / `Shortcut` / headed `type` / `typed N chars` / `clicked` / `pasted` 都只说明事件已发出。必须以截图、控件值或 DOM 值为准。
 3. **`diag_inject.py` 的 `INJECTION_OK` 只证明鼠标光标能被移动**，不能证明键盘 `type` / `paste` 会写进目标。自检通过后仍可能只落下部分字符，或中文完全没进去。
 4. **验收失败后换方法，不要用同一注入手段空转重试。**
-5. **按需安装只补当前任务缺的那一块**，不要一次装齐四套。本地已有的路径优先于从 GitHub 再克隆一份。
+5. **按需安装只补当前任务缺的那一块**，不要一次装齐所有工具。本地已有的路径优先于从 GitHub 再克隆一份。
 6. **首次特权安装要先告知再执行**：安装或升级 Node、授予辅助功能 / 辅助使用权限、注册计划任务、重启正在使用的个人应用以打开调试端口。不要静默做这些事。
 7. **不要给用户没要求的宿主写 `mcp.json`。** 尤其不要擅自改 `~/.cursor/mcp.json`。未要求接线时，用 `windows-mcp-setup` 里的 `assets/mcp-call.js` 直接调用 `http://127.0.0.1:8000/mcp`（无尾斜杠）。
 8. **不要编辑用户已有文档。** Win11 记事本直接启动常会恢复旧标签；需要试验窗口时，用「文件 → 新建窗口」。
 9. **按窗口标题切换前先核对完整标题。** 模糊匹配到多个窗口时必须拒绝选择，不得点进用户原来的窗口。
 10. **给已经在运行的个人 Electron 或浏览器配置文件加调试端口，必须先得到明确同意并准备好重启。** 默认只用带独立 `--user-data-dir` 的一次性 Chrome / Edge。
 11. 使用 `paste` 后必须恢复剪贴板。环境配置和安装试错不要算进操作耗时。
+12. **操作高完整性或管理员窗口时，不要用普通 UIA、中完整性发送输入或注入去驱动它们。** 先加载并遵循 `elevated-desktop-helper`：由用户双击启动助手并批准一次 UAC，工具只通过 `send.ps1` 发送白名单指令。助手不在就停手，不要从工具进程提权。
 
 **控制器交接核验（规则 1 的落地）：** 切换控制器前逐项确认，全部完成才算"已交出"：
 
@@ -120,6 +126,7 @@ git clone https://github.com/hodiki/windows-mcp-setup.git
 | 原生 Win32 文本写入（记事本等支持 ValuePattern 的控件） | **agent-desktop `set-value`**，再读回控件值 | headed `type` 可能报成功而字段仍是空的 |
 | 窗口清单、界面快照、缩放、枚举 | **已部署的 Windows-MCP 工具** | 把 `windows-mcp-setup` 当操作手册再走一遍；用 `Type`/`Click` 当写入手段 |
 | 游戏、自绘、没有可用控件树或 DOM | **desktop-gui-automation 视觉 + `gtool.py`**，且仅当本次任务已得到 `INJECTION_OK` | 跳过自检；把 `INJECTION_OK` 当成键盘可用 |
+| 目标是高完整性或管理员窗口 | **elevated-desktop-helper**（由用户先启动提权桌面助手） | 用 agent-desktop / UIA / 注入直接操作这些窗口 |
 
 Electron 的 UIA 树经常不完整，不要只靠 UIA 填 Electron 输入框。能开调试端口时优先 CDP `fill`。
 
@@ -185,11 +192,12 @@ Electron 的 UIA 树经常不完整，不要只靠 UIA 填 Electron 输入框。
 
 ## 7. 这不是运行时调度器
 
-本 skill 是给执行者看的路由说明：探测、安装、选路、验收、回退。它不会在后台自动「调用」另外四份 skill。执行时按本节打开对应手册并使用其命令与脚本。
+本 skill 是给执行者看的路由说明：探测、安装、选路、验收、回退。它不会在后台自动「调用」其他 skill。执行时按本节打开对应手册并使用其命令与脚本。遇到高完整性或管理员窗口时，打开 `elevated-desktop-helper` 并按其探测和验收步骤执行。
 
 ---
 
 ## 变更记录
 
+- **1.2.0**（2026-12-03, Asia/Shanghai）：增加对 `elevated-desktop-helper` 的按需调用说明：操作高完整性或管理员窗口时加载该 skill，不要用普通 UIA 或中完整性发送输入直接驱动这些窗口。本 skill 仍只做路由与验收，不把那份助手的正文合并进来。配套仓库见 [elevated-desktop-helper](https://github.com/hodiki/elevated-desktop-helper)。
 - **1.1.0**（2026-12-01 18:45, Asia/Shanghai）：依据本机试跑与 54 轮对照实验补充落地细节：显式版本探测、agent-desktop 在 Windows 的导航边界与令牌预算、控制器交接核验清单、记事本新建窗口/不保存关闭配方；验收证据落盘改为**首次询问、默认不保存**的可选项。详见 `版本更新记录.md`。
 - **1.0.0**（2026-12-01 18:14, Asia/Shanghai）：依据 2026-11-30 / 2026-12-01 对照实验，以及已发布的 [windows-mcp-setup 1.1.0](https://github.com/hodiki/windows-mcp-setup) 与 [desktop-gui-automation 2.1.0](https://github.com/hodiki/desktop-gui-automation) 编写。结构采用「统合路由 + 按需安装 + 串行回退」，不把四份工具正文合并进本文件。
